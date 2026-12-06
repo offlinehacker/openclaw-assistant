@@ -1,5 +1,8 @@
 package com.openclaw.assistant.backend
 
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -42,10 +45,22 @@ class HermesApiServerClientTest {
                 AgentMessage.user("latest"),
             ),
         )
-        assertTrue(body.contains("\"model\":\"default\""))
+        assertTrue("Runs must inherit the configured server model", !body.contains("\"model\""))
         assertTrue(body.contains("\"input\":\"latest\""))
         assertTrue(body.contains("\"role\":\"system\""))
         assertTrue(body.contains("\"content\":\"first\""))
+    }
+
+    @Test fun `runs body treats default alias as server model rather than provider override`() {
+        val body = client(model = "default", useRunsApi = true)
+            .buildRunsRequestBody(listOf(AgentMessage.user("hi")))
+        assertTrue(!body.contains("\"model\""))
+    }
+
+    @Test fun `runs body preserves an explicitly selected model`() {
+        val body = client(model = "hermes-large", useRunsApi = true)
+            .buildRunsRequestBody(listOf(AgentMessage.user("hi")))
+        assertTrue(body.contains("\"model\":\"hermes-large\""))
     }
 
     @Test fun `tool progress event is parsed to ToolProgress`() {
@@ -81,6 +96,71 @@ class HermesApiServerClientTest {
         val ev = SseEvent(null, """{"choices":[{"finish_reason":"stop","delta":{}}]}""")
         val mapped = client().mapSseEvent(ev, collected)
         assertTrue(mapped is AgentEvent.Completed)
+    }
+
+    @Test fun `initial assistant role chunk does not complete before answer arrives`() {
+        val c = client()
+        val collected = StringBuilder()
+        val initial = c.mapSseEvent(
+            SseEvent(null, """{"choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}"""),
+            collected,
+        )
+        assertNull("The initial role chunk must not end the request before Hermes answers", initial)
+        val answer = c.mapSseEvent(
+            SseEvent(null, """{"choices":[{"index":0,"delta":{"content":"HERMES_OK"},"finish_reason":null}]}"""),
+            collected,
+        )
+        assertTrue(answer is AgentEvent.TokenDelta)
+        val completed = c.mapSseEvent(
+            SseEvent(null, """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"""),
+            collected,
+        )
+        assertEquals("HERMES_OK", (completed as AgentEvent.Completed).finalText)
+    }
+
+    @Test fun `null content does not become spoken text or finish a streaming request`() {
+        val collected = StringBuilder()
+        val mapped = client().mapSseEvent(
+            SseEvent(null, """{"choices":[{"delta":{"content":null},"finish_reason":null}]}"""),
+            collected,
+        )
+        assertNull(mapped)
+        assertEquals("", collected.toString())
+    }
+
+    @Test fun `streaming request reads answer after Hermes initial role event`() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            // Wire shape captured from the deployed Hermes server on agentbox.
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n" +
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"HERMES_OK\"},\"finish_reason\":null}]}\n\n" +
+                        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+                        "data: [DONE]\n\n",
+                ),
+            )
+            val c = HermesApiServerClient(
+                AgentBackendConfig(
+                    displayName = "Hermes",
+                    type = BackendType.HERMES_API_SERVER,
+                    baseUrl = server.url("/").toString(),
+                    useRunsApi = false,
+                    useStreaming = true,
+                ),
+            )
+            val events = mutableListOf<AgentEvent>()
+            c.sendMessage(listOf(AgentMessage.user("Diagnostic check"))).collect { events.add(it) }
+            assertEquals(
+                "HERMES_OK",
+                events.filterIsInstance<AgentEvent.Completed>().single().finalText,
+            )
+            assertEquals("HERMES_OK", events.filterIsInstance<AgentEvent.TokenDelta>().single().text)
+            assertEquals("/v1/chat/completions", server.takeRequest().path)
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test fun `runs message delta accumulates content`() {

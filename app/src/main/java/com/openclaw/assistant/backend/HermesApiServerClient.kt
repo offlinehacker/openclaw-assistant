@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -157,7 +158,10 @@ class HermesApiServerClient(
 
     internal fun buildRunsRequestBody(messages: List<AgentMessage>): String =
         buildJsonObject {
-            put("model", modelName)
+            // Unlike Chat Completions, Runs treats "default" as a literal provider model.
+            config.modelName?.takeIf { it.isNotBlank() && it != "default" }?.let {
+                put("model", it)
+            }
             put("input", runsInput(messages))
             put("messages", buildJsonArray {
                 messages.forEach { m ->
@@ -401,4 +405,5 @@ class HermesApiServerClient(
     }
 }
 
-private fun JsonPrimitive.contentOrNullSafe(): String? = try { content } catch (_: Throwable) { null }
+// JSON null marks an unfinished stream; `content` turns it into the string "null".
+private fun JsonPrimitive.contentOrNullSafe(): String? = contentOrNull
