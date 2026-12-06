@@ -56,3 +56,20 @@ You also need a real `app/google-services.json` before running:
 ```
 
 The GitHub release workflow uses repository secrets for these values; contributors do not need them for normal OSS development.
+
+### Standalone fork releases
+
+Set the GitHub Actions repository variable `FIREBASE_ENABLED` to `false` to
+build without a Firebase project. The release workflow then uses the checked-in
+stub with the release package name, and the app disables Firebase at runtime.
+Otherwise Firebase remains enabled and `GOOGLE_SERVICES_JSON` must contain the
+base64-encoded production configuration.
+
+Configure `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_ALIAS`, and
+`KEY_PASSWORD` as repository secrets. Keep using the same signing key for future
+releases so installed apps can update. Fork-signed builds cannot update an
+upstream-signed installation directly.
+
+Push a `v*` tag to build and publish Standard and VOICEVOX APKs and app bundles.
+Alternatively, dispatch the release workflow on an existing `v*` tag. Dispatching
+on a branch only uploads workflow artifacts; it does not create a release.

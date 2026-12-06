@@ -94,7 +94,9 @@ android {
         }
         release {
             isMinifyEnabled = true
-            buildConfigField("boolean", "FIREBASE_ENABLED", "true")
+            // Standalone forks can build signed releases without a Firebase project.
+            val firebaseEnabled = System.getenv("FIREBASE_ENABLED")?.toBooleanStrictOrNull() ?: true
+            buildConfigField("boolean", "FIREBASE_ENABLED", firebaseEnabled.toString())
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

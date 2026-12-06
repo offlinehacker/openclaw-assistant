@@ -12,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      FIREBASE_ENABLED: ${{ vars.FIREBASE_ENABLED || 'true' }}
 
     steps:
       - name: Checkout repository
@@ -28,11 +30,19 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode google-services.json
+      - name: Prepare google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          echo "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
+          set -euo pipefail
+          if [ "$FIREBASE_ENABLED" = "false" ]; then
+            # The checked-in stub targets debug; release uses the base application ID.
+            sed 's/com.openclaw.assistant.debug/com.openclaw.assistant/g' \
+              app/google-services.json.example > app/google-services.json
+          else
+            test -n "$GOOGLE_SERVICES_JSON" || { echo "::error::GOOGLE_SERVICES_JSON is required when Firebase is enabled"; exit 1; }
+            echo "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
+          fi
 
       - name: Decode Keystore
         env:
